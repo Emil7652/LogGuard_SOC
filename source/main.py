@@ -1,19 +1,19 @@
-import customtkinter as ctk
+﻿import customtkinter as ctk
 from tkinter import filedialog, messagebox
 import pandas as pd
 import random
 from datetime import datetime, timedelta
 import matplotlib.pyplot as plt
 
+from correlation import correlate_events
+from mitre_attack import map_mitre_techniques
 
-# ================== НАСТРОЙКИ ==================
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("dark-blue")
 
 HIGH_RISK_EVENTS = ["login_fail", "port_scan", "email_click"]
 
 
-# ================== ПРИЛОЖЕНИЕ ==================
 class LogGuardSOC(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -23,47 +23,43 @@ class LogGuardSOC(ctk.CTk):
         self.minsize(1200, 700)
 
         self.logs = None
-
         self.build_ui()
 
-    # ================== UI ==================
     def build_ui(self):
-        # ---------- SIDEBAR ----------
         self.sidebar = ctk.CTkFrame(self, width=240, corner_radius=0)
         self.sidebar.pack(side="left", fill="y")
 
         ctk.CTkLabel(
             self.sidebar,
-            text="🛡 LogGuard",
+            text="LogGuard",
             font=("Segoe UI", 22, "bold")
         ).pack(pady=(30, 20))
 
         ctk.CTkButton(
-            self.sidebar, text="📂 Загрузить логи",
+            self.sidebar, text="Загрузить логи",
             command=self.load_logs
         ).pack(pady=10, padx=20, fill="x")
 
         ctk.CTkButton(
-            self.sidebar, text="🎯 Симулятор атак",
+            self.sidebar, text="Симулятор атак",
             command=self.simulate_attacks
         ).pack(pady=10, padx=20, fill="x")
 
         ctk.CTkButton(
-            self.sidebar, text="🤖 AI + UEBA анализ",
+            self.sidebar, text="AI + UEBA анализ",
             command=self.analyze
         ).pack(pady=10, padx=20, fill="x")
 
         ctk.CTkButton(
-            self.sidebar, text="📈 Таймлайн",
+            self.sidebar, text="Таймлайн",
             command=self.timeline
         ).pack(pady=10, padx=20, fill="x")
 
         ctk.CTkButton(
-            self.sidebar, text="🧬 MITRE ATT&CK",
+            self.sidebar, text="MITRE ATT&CK",
             command=self.mitre
         ).pack(pady=10, padx=20, fill="x")
 
-        # ---------- MAIN ----------
         self.main = ctk.CTkFrame(self)
         self.main.pack(fill="both", expand=True, padx=20, pady=20)
 
@@ -74,10 +70,7 @@ class LogGuardSOC(ctk.CTk):
         self.card_risk = self.card("AI Risk", "0.00")
         self.card_status = self.card("Статус", "Ожидание")
 
-        self.table = ctk.CTkTextbox(
-            self.main,
-            font=("Consolas", 12)
-        )
+        self.table = ctk.CTkTextbox(self.main, font=("Consolas", 12))
         self.table.pack(fill="both", expand=True)
 
     def card(self, title, value):
@@ -87,10 +80,8 @@ class LogGuardSOC(ctk.CTk):
         ctk.CTkLabel(card, text=title, font=("Segoe UI", 14)).pack(pady=(15, 5))
         label = ctk.CTkLabel(card, text=value, font=("Segoe UI", 36, "bold"))
         label.pack(pady=(0, 15))
-
         return label
 
-    # ================== ЛОГИ ==================
     def normalize_logs(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
         df.columns = [c.lower() for c in df.columns]
@@ -100,9 +91,7 @@ class LogGuardSOC(ctk.CTk):
                 df["timestamp"] = df["time"]
             else:
                 start = datetime.now()
-                df["timestamp"] = [
-                    start + timedelta(seconds=i * 5) for i in range(len(df))
-                ]
+                df["timestamp"] = [start + timedelta(seconds=i * 5) for i in range(len(df))]
 
         if "event" not in df.columns:
             for col in ["action", "event_type", "activity"]:
@@ -112,47 +101,67 @@ class LogGuardSOC(ctk.CTk):
             else:
                 df["event"] = "unknown"
 
+        if "ip" not in df.columns:
+            for col in ["src_ip", "source_ip", "client_ip"]:
+                if col in df.columns:
+                    df["ip"] = df[col]
+                    break
+            else:
+                df["ip"] = "127.0.0.1"
+
+        if "path" not in df.columns:
+            for col in ["url", "endpoint", "uri"]:
+                if col in df.columns:
+                    df["path"] = df[col]
+                    break
+            else:
+                df["path"] = ""
+
         df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
         df["event"] = df["event"].astype(str)
-
-        return df[["timestamp", "event"]]
+        return df[["timestamp", "ip", "event", "path"]]
 
     def load_logs(self):
         path = filedialog.askopenfilename(filetypes=[("CSV", "*.csv")])
         if not path:
             return
-
         try:
             raw = pd.read_csv(path)
             self.logs = self.normalize_logs(raw)
-
             self.update_dashboard("Логи нормализованы", "#38bdf8")
             self.update_table()
-
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
 
-    # ================== СИМУЛЯТОР ==================
     def simulate_attacks(self):
-        events = [
-            "login_success", "login_fail", "port_scan",
-            "file_access", "process_exec", "email_click"
-        ]
+        events = ["login_success", "login_fail", "port_scan", "file_access", "process_exec", "email_click"]
+        ips = ["192.168.1.10", "192.168.1.25", "10.0.0.5", "45.33.32.156"]
+        paths = ["/", "/login", "/dashboard", "/.env", "/wp-login.php", "/../../etc/passwd"]
 
         data = []
         start = datetime.now()
 
-        for i in range(40):
+        for i in range(6):
             data.append({
-                "timestamp": start + timedelta(seconds=i * random.randint(5, 20)),
-                "event": random.choice(events)
+                "timestamp": start + timedelta(seconds=i * 5),
+                "ip": "45.33.32.156",
+                "event": "login_fail",
+                "path": "/login"
+            })
+
+        for i in range(34):
+            ev = random.choice(events)
+            data.append({
+                "timestamp": start + timedelta(seconds=40 + i * random.randint(5, 15)),
+                "ip": random.choice(ips),
+                "event": ev,
+                "path": random.choice(paths) if ev in ("login_fail", "port_scan") else "/"
             })
 
         self.logs = pd.DataFrame(data)
         self.update_dashboard("Атаки сгенерированы", "#facc15")
         self.update_table()
 
-    # ================== AI + UEBA ==================
     def analyze(self):
         if self.logs is None:
             messagebox.showerror("Ошибка", "Нет логов")
@@ -161,14 +170,16 @@ class LogGuardSOC(ctk.CTk):
         self.logs["ueba"] = self.logs["event"].apply(
             lambda x: 0.9 if x in HIGH_RISK_EVENTS else 0.2
         )
-
         self.logs["ai_risk"] = (
             self.logs["ueba"] * 0.7 +
             self.logs["event"].isin(HIGH_RISK_EVENTS).astype(int) * 0.3
         ).round(2)
 
-        avg = round(self.logs["ai_risk"].mean(), 2)
+        self.logs = correlate_events(self.logs, threshold=5, window_sec=60)
+        self.logs = map_mitre_techniques(self.logs)
+        self.logs.loc[self.logs["correlated"], "ai_risk"] = 1.0
 
+        avg = round(self.logs["ai_risk"].mean(), 2)
         color = "#22c55e"
         if avg > 0.6:
             color = "#ef4444"
@@ -179,19 +190,21 @@ class LogGuardSOC(ctk.CTk):
         self.update_dashboard("AI + UEBA анализ завершён", color)
         self.update_table()
 
-    # ================== TABLE ==================
     def update_dashboard(self, status, color):
         self.card_events.configure(text=str(len(self.logs)))
         self.card_status.configure(text=status, text_color=color)
 
     def update_table(self):
         self.table.delete("1.0", "end")
-
         self.table.tag_config("high", foreground="#ef4444")
         self.table.tag_config("medium", foreground="#facc15")
 
         for _, row in self.logs.iterrows():
-            line = f"{row['timestamp']} | {row['event']}\n"
+            ip = row.get("ip", "-")
+            path = row.get("path", "")
+            mitre = row.get("mitre_id", "")
+            flag = " [ALERT]" if row.get("correlated", False) else ""
+            line = f"{row['timestamp']} | {ip} | {row['event']} | {path} | {mitre}{flag}\n"
             risk = row.get("ai_risk", 0)
 
             if risk > 0.6:
@@ -201,11 +214,9 @@ class LogGuardSOC(ctk.CTk):
             else:
                 self.table.insert("end", line)
 
-    # ================== ВИЗУАЛЫ ==================
     def timeline(self):
         if self.logs is None:
             return
-
         counts = self.logs.groupby(self.logs["timestamp"].dt.minute).size()
         plt.figure("Timeline")
         counts.plot()
@@ -216,25 +227,21 @@ class LogGuardSOC(ctk.CTk):
     def mitre(self):
         if self.logs is None:
             return
+        if "mitre_id" not in self.logs.columns:
+            self.logs = map_mitre_techniques(self.logs)
 
-        mapping = {
-            "login_fail": "Credential Access",
-            "port_scan": "Discovery",
-            "email_click": "Initial Access",
-            "process_exec": "Execution",
-            "file_access": "Collection"
-        }
+        counts = self.logs[self.logs["mitre_id"] != "None"]["mitre_id"].value_counts()
+        if counts.empty:
+            messagebox.showinfo("MITRE ATT&CK", "Техники не обнаружены")
+            return
 
-        tactics = self.logs["event"].map(mapping).fillna("Other")
-        counts = tactics.value_counts()
-
-        plt.figure("MITRE ATT&CK")
-        counts.plot(kind="bar")
-        plt.ylabel("События")
+        plt.figure("MITRE ATT&CK Techniques", figsize=(9, 5))
+        counts.plot(kind="barh")
+        plt.xlabel("События")
+        plt.tight_layout()
         plt.show()
 
 
-# ================== RUN ==================
 if __name__ == "__main__":
     app = LogGuardSOC()
     app.mainloop()
